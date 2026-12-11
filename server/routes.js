@@ -783,6 +783,39 @@ api.post('/reports', requireAuth, async (req, res) => {
   res.status(201).json({ report: shapeReport(row, photos.get(id) || null) });
 });
 
+/* Registered before /reports/:id so the literal path wins. */
+api.get('/reports/export', requireRole(...ADMIN_ROLES), async (req, res) => {
+  const format = String(req.query.format || 'pdf').toLowerCase();
+  const { clause, params } = reportFilters(req.query, null);
+  const rows = await all(
+    `SELECT r.*, u.full_name, u.staff_id, u.shift AS user_shift, rv.full_name AS reviewed_by_name
+       FROM reports r JOIN users u ON u.id = r.user_id LEFT JOIN users rv ON rv.id = r.reviewed_by
+       ${clause}
+      ORDER BY r.report_date DESC, r.created_at DESC
+      LIMIT 2000`,
+    params,
+  );
+  const meta = {
+    hotelName: HOTEL_NAME,
+    generatedAt: nowIso(),
+    generatedBy: req.user.full_name,
+    rangeLabel: [req.query.from, req.query.to].filter(Boolean).join(' → ') || 'All dates',
+  };
+  const stamp = new Date().toISOString().slice(0, 10);
+  await logAudit(req, 'report.exported', 'reports', null, `${format} (${rows.length} rows)`);
+  if (format === 'xlsx' || format === 'excel') {
+    const buffer = await buildReportXlsx(rows, meta);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="duty-reports-${stamp}.xlsx"`);
+    return res.send(buffer);
+  }
+  if (format !== 'pdf') fail(400, 'format must be pdf or xlsx', 'validation');
+  const buffer = await buildReportPdf(rows, meta);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="duty-reports-${stamp}.pdf"`);
+  return res.send(buffer);
+});
+
 api.get('/reports/:id', requireAuth, async (req, res) => {
   const row = await get(
     `SELECT r.*, u.full_name, u.staff_id, u.shift AS user_shift, rv.full_name AS reviewed_by_name
@@ -820,38 +853,6 @@ api.patch('/reports/:id', requireRole(...ADMIN_ROLES), async (req, res) => {
   });
   emit([row.user_id], { type: 'report' });
   res.json({ ok: true });
-});
-
-api.get('/reports/export', requireRole(...ADMIN_ROLES), async (req, res) => {
-  const format = String(req.query.format || 'pdf').toLowerCase();
-  const { clause, params } = reportFilters(req.query, null);
-  const rows = await all(
-    `SELECT r.*, u.full_name, u.staff_id, u.shift AS user_shift, rv.full_name AS reviewed_by_name
-       FROM reports r JOIN users u ON u.id = r.user_id LEFT JOIN users rv ON rv.id = r.reviewed_by
-       ${clause}
-      ORDER BY r.report_date DESC, r.created_at DESC
-      LIMIT 2000`,
-    params,
-  );
-  const meta = {
-    hotelName: HOTEL_NAME,
-    generatedAt: nowIso(),
-    generatedBy: req.user.full_name,
-    rangeLabel: [req.query.from, req.query.to].filter(Boolean).join(' → ') || 'All dates',
-  };
-  const stamp = new Date().toISOString().slice(0, 10);
-  await logAudit(req, 'report.exported', 'reports', null, `${format} (${rows.length} rows)`);
-  if (format === 'xlsx' || format === 'excel') {
-    const buffer = await buildReportXlsx(rows, meta);
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="duty-reports-${stamp}.xlsx"`);
-    return res.send(buffer);
-  }
-  if (format !== 'pdf') fail(400, 'format must be pdf or xlsx', 'validation');
-  const buffer = await buildReportPdf(rows, meta);
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="duty-reports-${stamp}.pdf"`);
-  return res.send(buffer);
 });
 
 /* --------------------------------------------------------------------- cctv */
