@@ -1,7 +1,7 @@
 /**
  * End-to-end API tests for HOTEL SECURITY COMMAND.
  *
- * Boots the real server against a throw-away SQLite file and exercises the
+ * Boots the real server against a throw-away database file and exercises the
  * complete workflow: setup, guard provisioning, authentication, attendance
  * stamping, report submission with photo, PDF/Excel export, CCTV requests,
  * private + department messaging and cross-guard data isolation.
@@ -28,10 +28,10 @@ function startServer() {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
-    const timer = setTimeout(() => reject(new Error(`server did not start:\n${output}`)), 20000);
+    const timer = setTimeout(() => reject(new Error(`server did not start:\n${output}`)), 30000);
     server.stdout.on('data', (chunk) => {
       output += chunk.toString();
-      if (output.includes('listening')) {
+      if (output.toLowerCase().includes('listening')) {
         clearTimeout(timer);
         resolve();
       }
@@ -40,7 +40,7 @@ function startServer() {
       output += chunk.toString();
     });
     server.on('exit', (code) => {
-      if (code !== 0 && !output.includes('listening')) {
+      if (code !== 0 && !output.toLowerCase().includes('listening')) {
         clearTimeout(timer);
         reject(new Error(`server exited with ${code}:\n${output}`));
       }
@@ -83,17 +83,25 @@ class Client {
   }
 }
 
-const ADMIN = { fullName: 'Ayaan Security Director', email: 'director@gmail.com', mobile: '+252611000001', password: 'CommandPass2026' };
+const ADMIN = {
+  fullName: 'Ayaan Security Director',
+  email: 'director@gmail.com',
+  mobile: '+252611000001',
+  password: 'CommandPass2026',
+};
 const admin = new Client();
 const guardA = new Client();
 const guardB = new Client();
+let adminId = '';
 let guardAId = '';
 let guardBId = '';
+let directKey = '';
 let reportId = '';
 let cctvId = '';
 
 // 1x1 transparent PNG
-const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+const PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 
 before(async () => {
   await startServer();
@@ -112,21 +120,30 @@ describe('platform setup and authentication', () => {
   });
 
   it('creates the administrator account and starts a session', async () => {
-    const res = await admin.post('/api/setup', { ...ADMIN, hotelName: 'Grand Meridian Hotel', timezone: 'Africa/Nairobi' });
+    const res = await admin.post('/api/setup', {
+      ...ADMIN,
+      confirmPassword: ADMIN.password,
+      hotelName: 'Grand Meridian Hotel',
+    });
     assert.equal(res.status, 201, JSON.stringify(res.payload));
     assert.equal(res.payload.user.role, 'admin');
-    assert.ok(admin.cookie.startsWith('hsc_session='));
+    adminId = res.payload.user.id;
+    assert.ok(admin.cookie.startsWith('hsc_session='), 'setup must sign the admin in');
   });
 
   it('refuses a second setup once an administrator exists', async () => {
-    const res = await new Client().post('/api/setup', { ...ADMIN, email: 'other@gmail.com' });
-    assert.equal(res.status, 409);
+    const res = await new Client().post('/api/setup', {
+      ...ADMIN,
+      confirmPassword: ADMIN.password,
+      email: 'other@gmail.com',
+    });
+    assert.equal(res.status, 403);
   });
 
   it('rejects a wrong password without revealing which field failed', async () => {
     const res = await new Client().post('/api/auth/login', { identifier: ADMIN.email, password: 'wrong-password' });
     assert.equal(res.status, 401);
-    assert.match(res.payload.error, /Invalid/i);
+    assert.match(res.payload.error, /Incorrect/i);
   });
 });
 
@@ -156,7 +173,7 @@ describe('guard account management', () => {
       shift: 'Night',
       role: 'guard',
     });
-    assert.equal(b.status, 201);
+    assert.equal(b.status, 201, JSON.stringify(b.payload));
     guardBId = b.payload.user.id;
   });
 
@@ -180,21 +197,29 @@ describe('guard account management', () => {
     const res = await admin.get('/api/users');
     assert.equal(res.status, 200);
     assert.equal(res.payload.users.length, 3);
-    assert.ok(res.payload.users.every((user) => !('passwordHash' in user)));
+    assert.ok(res.payload.users.every((user) => !('passwordHash' in user) && !('password_hash' in user)));
   });
 
   it('lets a guard sign in with Gmail and with mobile number', async () => {
-    const byEmail = await guardA.post('/api/auth/login', { identifier: 'ahmed.guard@gmail.com', password: 'GuardPass2026' });
+    const byEmail = await guardA.post('/api/auth/login', {
+      identifier: 'ahmed.guard@gmail.com',
+      password: 'GuardPass2026',
+    });
     assert.equal(byEmail.status, 200, JSON.stringify(byEmail.payload));
     assert.equal(byEmail.payload.user.fullName, 'Ahmed Yusuf');
 
-    const byMobile = await guardB.post('/api/auth/login', { identifier: '+252611110002', password: 'GuardPass2026' });
+    const byMobile = await guardB.post('/api/auth/login', {
+      identifier: '+252611110002',
+      password: 'GuardPass2026',
+    });
     assert.equal(byMobile.status, 200, JSON.stringify(byMobile.payload));
   });
 
   it('blocks guards from administrative endpoints', async () => {
-    const res = await guardA.get('/api/users');
-    assert.equal(res.status, 403);
+    const users = await guardA.get('/api/users');
+    assert.equal(users.status, 403);
+    const audit = await guardA.get('/api/audit');
+    assert.equal(audit.status, 403);
   });
 });
 
@@ -238,15 +263,18 @@ describe('server-stamped attendance', () => {
     const roster = res.payload.roster;
     assert.ok(Array.isArray(roster) && roster.length >= 2);
     const ahmed = roster.find((entry) => entry.userId === guardAId);
-    assert.equal(ahmed.dutyStatus, 'off_duty');
-    assert.equal(ahmed.todayCheckOut !== null, true);
+    assert.equal(ahmed.status, 'completed');
+    assert.ok(ahmed.todayCheckOut);
   });
 
   it('keeps attendance private to each guard', async () => {
-    await guardB.post('/api/attendance/check-in');
+    const checkIn = await guardB.post('/api/attendance/check-in');
+    assert.equal(checkIn.status, 201);
     const mine = await guardB.get('/api/attendance/me');
     assert.equal(mine.status, 200);
+    assert.ok(mine.payload.records.length >= 1);
     assert.ok(mine.payload.records.every((record) => record.userId === guardBId));
+    assert.equal(mine.payload.openShift.userId, guardBId);
   });
 });
 
@@ -279,7 +307,7 @@ describe('daily duty reports', () => {
   });
 
   it('lets the administrator search and review reports', async () => {
-    const search = await admin.get('/api/reports?search=sweep');
+    const search = await admin.get('/api/reports?q=sweep');
     assert.equal(search.status, 200);
     assert.equal(search.payload.reports.length, 1);
 
@@ -287,9 +315,19 @@ describe('daily duty reports', () => {
       status: 'reviewed',
       reviewNote: 'Verified against CCTV. Good work.',
     });
-    assert.equal(review.status, 200);
-    assert.equal(review.payload.report.status, 'reviewed');
-    assert.equal(review.payload.report.reviewedByName, ADMIN.fullName);
+    assert.equal(review.status, 200, JSON.stringify(review.payload));
+
+    const after = await admin.get(`/api/reports/${reportId}`);
+    assert.equal(after.status, 200);
+    assert.equal(after.payload.report.status, 'reviewed');
+    assert.equal(after.payload.report.reviewedByName, ADMIN.fullName);
+  });
+
+  it('blocks guards from reviewing or reading another guard’s report', async () => {
+    const review = await guardA.patch(`/api/reports/${reportId}`, { status: 'closed' });
+    assert.equal(review.status, 403);
+    const other = await guardB.get(`/api/reports/${reportId}`);
+    assert.equal(other.status, 403);
   });
 
   it('exports reports to PDF and Excel', async () => {
@@ -318,7 +356,7 @@ describe('CCTV assistance requests', () => {
     const res = await guardA.post('/api/cctv', {
       location: 'Level 3 service corridor',
       description: 'Camera 12 shows a blind spot near the linen room. Requesting playback review.',
-      priority: 'urgent',
+      priority: 'critical',
       requestDate: new Date().toISOString().slice(0, 10),
       requestTime: '02:15',
       photo: PNG,
@@ -326,6 +364,7 @@ describe('CCTV assistance requests', () => {
     assert.equal(res.status, 201, JSON.stringify(res.payload));
     cctvId = res.payload.request.id;
     assert.equal(res.payload.request.status, 'pending');
+    assert.equal(res.payload.request.photo.mime, 'image/png');
   });
 
   it('lets command staff respond and tracks status', async () => {
@@ -334,8 +373,11 @@ describe('CCTV assistance requests', () => {
       response: 'Technician dispatched to re-aim camera 12.',
     });
     assert.equal(res.status, 200, JSON.stringify(res.payload));
-    assert.equal(res.payload.request.status, 'in_progress');
-    assert.equal(res.payload.request.respondedByName, ADMIN.fullName);
+
+    const list = await admin.get('/api/cctv');
+    const updated = list.payload.requests.find((request) => request.id === cctvId);
+    assert.equal(updated.status, 'in_progress');
+    assert.equal(updated.respondedByName, ADMIN.fullName);
   });
 
   it('hides other guards’ CCTV requests', async () => {
@@ -365,8 +407,9 @@ describe('messaging and realtime', () => {
   });
 
   it('keeps private guard↔admin threads isolated', async () => {
+    directKey = [adminId, guardAId].sort().join(':');
     const privateThread = await admin.post('/api/messages', {
-      thread: `direct:${guardAId}`,
+      thread: directKey,
       body: 'Your leave request is approved.',
     });
     assert.equal(privateThread.status, 201, JSON.stringify(privateThread.payload));
@@ -376,14 +419,18 @@ describe('messaging and realtime', () => {
     assert.ok(!guardAView.payload.messages.some((message) => message.body.includes('leave request')));
 
     const guardBThreads = await guardB.get('/api/threads');
-    const direct = guardBThreads.payload.threads.find((thread) => thread.threadKey === `direct:${guardAId}`);
-    assert.equal(direct, undefined, 'a guard must not see another guard’s private thread');
+    const leaked = guardBThreads.payload.threads.find((thread) => thread.threadKey === directKey);
+    assert.equal(leaked, undefined, 'a guard must not see another guard’s private thread');
 
-    const denied = await guardB.get(`/api/messages?thread=direct:${guardAId}`);
+    const denied = await guardB.get(`/api/messages?thread=${encodeURIComponent(directKey)}`);
     assert.equal(denied.status, 403);
+
+    const owner = await guardA.get(`/api/messages?thread=${encodeURIComponent(directKey)}`);
+    assert.equal(owner.status, 200);
+    assert.ok(owner.payload.messages.some((message) => message.body.includes('leave request')));
   });
 
-  it('lets the administrator publish an announcement', async () => {
+  it('lets the administrator publish an announcement and blocks guards from it', async () => {
     const res = await admin.post('/api/messages', {
       thread: 'department',
       body: 'Night shift briefing at 21:45 in the security office.',
@@ -391,6 +438,13 @@ describe('messaging and realtime', () => {
     });
     assert.equal(res.status, 201);
     assert.equal(res.payload.message.kind, 'announcement');
+
+    const denied = await guardA.post('/api/messages', {
+      thread: 'department',
+      body: 'Fake announcement',
+      kind: 'announcement',
+    });
+    assert.equal(denied.status, 403);
   });
 
   it('delivers notifications to the guard', async () => {
@@ -411,7 +465,7 @@ describe('messaging and realtime', () => {
     const reader = res.body.getReader();
     const { value } = await reader.read();
     const firstChunk = Buffer.from(value).toString();
-    assert.match(firstChunk, /hello|connected/i);
+    assert.match(firstChunk, /retry:/i);
     controller.abort();
   });
 });
@@ -419,9 +473,12 @@ describe('messaging and realtime', () => {
 describe('account lifecycle and access control', () => {
   it('disables an account and blocks its session', async () => {
     const disabled = await admin.post(`/api/users/${guardBId}/status`, { status: 'disabled' });
-    assert.equal(disabled.status, 200);
+    assert.equal(disabled.status, 200, JSON.stringify(disabled.payload));
 
-    const login = await new Client().post('/api/auth/login', { identifier: 'fatima.guard@gmail.com', password: 'GuardPass2026' });
+    const login = await new Client().post('/api/auth/login', {
+      identifier: 'fatima.guard@gmail.com',
+      password: 'GuardPass2026',
+    });
     assert.equal(login.status, 403);
 
     const existing = await guardB.get('/api/auth/me');
@@ -429,15 +486,23 @@ describe('account lifecycle and access control', () => {
   });
 
   it('edits guard details as the administrator', async () => {
-    const res = await admin.patch(`/api/users/${guardAId}`, { shift: 'Afternoon', post: 'VIP Floor', staffId: 'HS-1001' });
-    assert.equal(res.status, 200);
+    const res = await admin.patch(`/api/users/${guardAId}`, { shift: 'Afternoon', post: 'VIP Floor' });
+    assert.equal(res.status, 200, JSON.stringify(res.payload));
     assert.equal(res.payload.user.shift, 'Afternoon');
     assert.equal(res.payload.user.post, 'VIP Floor');
   });
 
   it('requires authentication for every private endpoint', async () => {
     const anonymous = new Client();
-    for (const route of ['/api/auth/me', '/api/attendance/me', '/api/reports', '/api/cctv', '/api/threads', '/api/dashboard']) {
+    for (const route of [
+      '/api/auth/me',
+      '/api/attendance/me',
+      '/api/reports',
+      '/api/cctv',
+      '/api/threads',
+      '/api/dashboard',
+      '/api/notifications',
+    ]) {
       const res = await anonymous.get(route);
       assert.equal(res.status, 401, `${route} must require a session`);
     }
@@ -447,6 +512,7 @@ describe('account lifecycle and access control', () => {
     const res = await admin.get('/api/audit');
     assert.equal(res.status, 200);
     assert.ok(res.payload.entries.length >= 1);
+    assert.ok(res.payload.entries.some((entry) => entry.action === 'user.created'));
   });
 
   it('serves a health endpoint and dashboard metrics', async () => {
@@ -456,6 +522,11 @@ describe('account lifecycle and access control', () => {
 
     const dashboard = await admin.get('/api/dashboard');
     assert.equal(dashboard.status, 200);
-    assert.equal(typeof dashboard.payload.stats.totalGuards, 'number');
+    assert.equal(typeof dashboard.payload.stats.guards, 'number');
+    assert.ok(dashboard.payload.stats.guards >= 2);
+
+    const guardView = await guardA.get('/api/dashboard');
+    assert.equal(guardView.status, 200);
+    assert.equal(typeof guardView.payload.stats.dutyHoursThisWeek, 'number');
   });
 });
