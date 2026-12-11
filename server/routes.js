@@ -16,7 +16,7 @@ import {
   revokeUserSessions,
   verifyPassword,
 } from './auth.js';
-import { emit } from './events.js';
+import { addClient, emit, removeClient } from './events.js';
 import { CATEGORY_LABELS, buildReportPdf, buildReportXlsx } from './export.js';
 import {
   HOTEL_NAME,
@@ -1130,7 +1130,6 @@ api.get('/events', requireAuth, (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
   res.write('retry: 5000\n\n');
-  const { addClient, removeClient } = eventsHub;
   addClient(req.user.id, res);
   const heartbeat = setInterval(() => {
     try {
