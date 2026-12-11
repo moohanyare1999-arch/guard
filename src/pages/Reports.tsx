@@ -15,9 +15,8 @@ import {
   PhotoViewer,
   useToast,
 } from '../components/ui';
-import { dateOf, relativeTime, shiftDays, STATUS_LABELS, timeOf, titleCase, todayInput } from '../lib/format';
+import { relativeTime, shiftDays, STATUS_LABELS, timeOf, titleCase, todayInput } from '../lib/format';
 import {
-  IconAlert,
   IconCheck,
   IconDownload,
   IconEdit,

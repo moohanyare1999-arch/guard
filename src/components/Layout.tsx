@@ -59,7 +59,6 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [admin, unreadMessages]);
 
   const primaryNav = navItems.filter((item) => item.primary).slice(0, 5);
-  const secondaryNav = navItems.filter((item) => !primaryNav.includes(item));
 
   const loadNotifications = useCallback(async () => {
     try {

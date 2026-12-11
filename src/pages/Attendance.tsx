@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import type { Attendance as AttendanceRecord, RosterEntry } from '../lib/api';
 import { isAdminRole, useAuth } from '../context/AuthContext';
 import { DutyPanel } from '../components/DutyPanel';
-import { Badge, Card, CardHead, Empty, Field, Loading, Stat } from '../components/ui';
+import { Badge, Card, CardHead, Empty, Loading, Stat } from '../components/ui';
 import { dateOf, durationFromMinutes, timeOf, todayInput, shiftDays } from '../lib/format';
 import { IconAlert, IconClock, IconDownload, IconUsers } from '../components/icons';
 
