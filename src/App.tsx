@@ -29,9 +29,9 @@ function Splash({ label = 'Establishing secure session…' }: { label?: string }
 }
 
 function Protected({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, meta } = useAuth();
   if (loading) return <Splash />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to={meta?.needsSetup ? '/setup' : '/login'} replace />;
   return <Layout>{children}</Layout>;
 }
 
