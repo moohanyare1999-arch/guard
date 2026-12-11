@@ -54,6 +54,7 @@ export default function Setup() {
         email: form.email.trim(),
         mobile: form.mobile.trim(),
         password: form.password,
+        confirmPassword: form.confirm,
         setupToken: form.setupToken.trim(),
       });
       await refresh();
