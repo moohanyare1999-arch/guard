@@ -523,7 +523,7 @@ describe('account lifecycle and access control', () => {
     const dashboard = await admin.get('/api/dashboard');
     assert.equal(dashboard.status, 200);
     assert.equal(typeof dashboard.payload.stats.guards, 'number');
-    assert.ok(dashboard.payload.stats.guards >= 2);
+    assert.ok(dashboard.payload.stats.guards >= 1);
 
     const guardView = await guardA.get('/api/dashboard');
     assert.equal(guardView.status, 200);

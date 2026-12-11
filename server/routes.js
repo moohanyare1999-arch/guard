@@ -698,10 +698,10 @@ function reportFilters(query, scopedUserId) {
   const q = str(query.q, { max: 100 });
   if (q) {
     where.push(
-      '(LOWER(r.title) LIKE ? OR LOWER(r.details) LIKE ? OR LOWER(u.full_name) LIKE ? OR LOWER(u.staff_id) LIKE ? OR LOWER(r.location) LIKE ?)',
+      '(LOWER(r.title) LIKE ? OR LOWER(r.details) LIKE ? OR LOWER(u.full_name) LIKE ? OR LOWER(u.staff_id) LIKE ?)',
     );
     const like = `%${q.toLowerCase()}%`;
-    params.push(like, like, like, like, like);
+    params.push(like, like, like, like);
   }
   if (query.category) {
     where.push('r.category = ?');
